@@ -4,6 +4,7 @@ import type { Board } from '../core/projects';
 import { BoardConstraintError, formatWarnings, validatePinUsage } from '../core/boardManifest';
 import { collectBlockTypes, collectPinUses } from './pinUsage';
 import { getFirmwareProfile, isBlockAvailable } from '../core/firmwareProfile';
+import { countLines, extractCodeMap, wrapHandlersWithMarkers, type CodeMap } from './codeMap';
 import { CodeGuardError, checkApiUsage, detectPinConflicts } from '../core/codeGuard';
 
 let board: Board = 'generic';
@@ -54,9 +55,20 @@ export function registerPythonGenerators(): void {
   g.forBlock['py_uart_write'] = (b) => {
     return `UART(1, baudrate=115200, tx=Pin(${pin(b,'TX')}), rx=Pin(${pin(b,'RX')})).write(str(${val(b,'DATA',"''")}))\n`;
   };
+  // Issue #16：给每条语句打标记，生成后提取「积木 → 代码行区间」。
+  wrapHandlersWithMarkers(
+    g.forBlock as Record<string, ((b: Blockly.Block, ...rest: unknown[]) => unknown) | undefined>,
+  );
 }
 
 export function generateCode(workspace: Blockly.Workspace, target: Board): string {
+  return generateCodeWithMap(workspace, target).code;
+}
+
+/**
+ * Issue #16：同时返回源码与「积木 → 代码行区间」映射，供编辑器做双向定位。
+ */
+export function generateCodeWithMap(workspace: Blockly.Workspace, target: Board): { code: string; map: CodeMap } {
   registerPythonGenerators();
   board = target;
   // Issue #5：生成前按板卡 manifest 校验引脚，非法引脚直接阻断并给出积木定位。
@@ -80,7 +92,10 @@ export function generateCode(workspace: Blockly.Workspace, target: Board): strin
       conflicts.map((c) => `${c.message}（积木 ${c.blocks.map((b) => `${b.blockType}#${b.blockId}`).join('、')}）`),
     );
   }
-  const code = pythonGenerator.workspaceToCode(workspace);
+  const raw = pythonGenerator.workspaceToCode(workspace);
+  // 先剥离标记得到干净代码；行号偏移在拼上文件头后再补。
+  const staged = extractCodeMap(raw);
+  const code = staged.code;
   const machineImports = ['Pin', 'ADC', 'PWM', 'SoftI2C', 'UART']
     .filter(api => new RegExp(`\\b${api}\\s*\\(`).test(code));
   const imports = [
@@ -88,7 +103,9 @@ export function generateCode(workspace: Blockly.Workspace, target: Board): strin
     /\btime\./.test(code) ? 'import time' : '',
   ].filter(Boolean).join('\n');
   const warningBlock = formatWarnings(warnings);
-  const source = `# PyOH-Flow · MicroPython\n# Board profile: ${target}\n# 请确认设备固件与引脚映射后再运行\n${warningBlock ? warningBlock + '\n' : ''}\n${imports ? imports + '\n\n' : ''}${code.trim() || '# 从左侧拖入「当程序启动」开始编程'}\n`;
+  const header = `# PyOH-Flow · MicroPython\n# Board profile: ${target}\n# 请确认设备固件与引脚映射后再运行\n${warningBlock ? warningBlock + '\n' : ''}\n${imports ? imports + '\n\n' : ''}`;
+  const body = code.trim() || '# 从左侧拖入「当程序启动」开始编程';
+  const source = `${header}${body}\n`;
 
   // Issue #14：对「最终源码」（含 import 头）做 API 一致性校验——用到的 API 必须已导入，
   // 导入的 API 必须被用到，且不接受 machine.xxx() 的属性写法。
@@ -99,5 +116,8 @@ export function generateCode(workspace: Blockly.Workspace, target: Board): strin
       apiIssues.map((i) => i.message),
     );
   }
-  return source;
+  // header 行数 - 1 = 正文相对最终源码的偏移（extractCodeMap 以正文第 1 行为 1）。
+  const lineOffset = countLines(header) - 1;
+  const shifted = extractCodeMap(raw, lineOffset);
+  return { code: source, map: { code: source, ranges: shifted.ranges, byBlock: shifted.byBlock } };
 }
