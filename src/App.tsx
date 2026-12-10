@@ -20,6 +20,7 @@ import type { Board, Project } from './core/projects';
 import { SerialConnection } from './hardware/serial';
 import SerialTerminal from './components/SerialTerminal';
 import CodeView from './components/CodeView';
+import { ensureCustomBlocksLoaded } from './blockly/customBlockStore';
 import type { CodeMap } from './blockly/codeMap';
 import { TerminalBuffer, type LogLine } from './hardware/ansiTerminal';
 import { xiaohongBuildGn, xiaohongIntegrationGuide } from './targets/xiaohong';
@@ -53,6 +54,9 @@ function buildDocumentation(project: Project, code: string): string {
 function Logo() {
   return <span className="brand-icon" aria-hidden="true"><Code2 size={20} strokeWidth={2.6}/><span className="brand-strip" /></span>;
 }
+
+// Issue #15：在首次渲染前注册本地保存的自定义拓展积木，保证工具箱一开始就带着它们。
+ensureCustomBlocksLoaded();
 
 export default function App() {
   const [projects, setProjects] = useState<Project[]>(initialProjects);

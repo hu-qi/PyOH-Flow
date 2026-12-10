@@ -3,11 +3,17 @@ import { pythonGenerator, Order } from 'blockly/python';
 import type { Board } from '../core/projects';
 import { BoardConstraintError, formatWarnings, validatePinUsage } from '../core/boardManifest';
 import { collectBlockTypes, collectPinUses } from './pinUsage';
+import { isCustomBlockRegistered } from './customBlocks';
 import { getFirmwareProfile, isBlockAvailable } from '../core/firmwareProfile';
 import { countLines, extractCodeMap, wrapHandlersWithMarkers, type CodeMap } from './codeMap';
 import { CodeGuardError, checkApiUsage, detectPinConflicts } from '../core/codeGuard';
 
 let board: Board = 'generic';
+
+/** 自定义拓展积木是否已注册（用于放行固件能力表之外的类型）。 */
+function isCustomBlockType(type: string): boolean {
+  return isCustomBlockRegistered(type);
+}
 let initialized = false;
 
 export function registerPythonGenerators(): void {
@@ -74,7 +80,9 @@ export function generateCodeWithMap(workspace: Blockly.Workspace, target: Board)
   // Issue #5：生成前按板卡 manifest 校验引脚，非法引脚直接阻断并给出积木定位。
   // Issue #11：固件 profile 适配——该固件下不可用的积木在建代码前拦截。
   const profile = getFirmwareProfile(target);
-  const disabledUsed = collectBlockTypes(workspace).filter((type) => !isBlockAvailable(target, type));
+  // 自定义拓展积木不属于内置固件能力表，可用性由 Schema 注册阶段决定，这里放行。
+  const disabledUsed = collectBlockTypes(workspace)
+    .filter((type) => !isBlockAvailable(target, type) && !isCustomBlockType(type));
   if (disabledUsed.length) {
     throw new CodeGuardError(
       `${profile.board} 固件（${profile.version}）不支持以下积木：`,

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as Blockly from 'blockly/core';
 import 'blockly/blocks';
 import * as zhHans from 'blockly/msg/zh-hans';
-import { toolbox, xiaohongToolbox } from '../blockly/toolbox';
+import { toolbox, withCustomBlocks, xiaohongToolbox } from '../blockly/toolbox';
 import { registerHardwareBlocks } from '../blockly/blocks';
 import { generateCodeWithMap } from '../blockly/generator';
 import type { CodeMap } from '../blockly/codeMap';
@@ -42,7 +42,7 @@ export default function Editor({ project, onChange, onReady, onBlockSelected }: 
     registerHardwareBlocks();
     const ws = Blockly.inject(host.current!, {
       toolbox: filterToolboxForBoard(
-        latest.current.project.board === 'xiaohong-ws63' ? xiaohongToolbox : toolbox,
+        withCustomBlocks(latest.current.project.board === 'xiaohong-ws63' ? xiaohongToolbox : toolbox),
         latest.current.project.board,
       ) as Blockly.utils.toolbox.ToolboxDefinition,
       renderer: 'zelos',
@@ -132,7 +132,7 @@ export default function Editor({ project, onChange, onReady, onBlockSelected }: 
     catch (e) { console.warn('项目工作区格式错误', e); }
     finally { Blockly.Events.enable(); }
     ws.updateToolbox(filterToolboxForBoard(
-      project.board === 'xiaohong-ws63' ? xiaohongToolbox : toolbox,
+      withCustomBlocks(project.board === 'xiaohong-ws63' ? xiaohongToolbox : toolbox),
       project.board,
     ) as Blockly.utils.toolbox.ToolboxDefinition);
     latest.current.onBlockSelected(null);
