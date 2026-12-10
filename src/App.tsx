@@ -7,7 +7,7 @@ import {
   HardDrive, Lightbulb, LoaderCircle, Maximize2, MessageCircle, Minus,
   PanelRightClose, PanelRightOpen, Play, Plus, PlugZap,
   Redo2, RotateCcw, Save, Send, Settings2, Sparkles, Square,
-  Terminal, Trash2, Undo2, Upload, X
+  Terminal, Undo2, Upload, X
 } from 'lucide-react';
 import Editor from './components/Editor';
 import type { EditorHandle } from './components/Editor';
@@ -18,6 +18,8 @@ import {
 } from './core/projects';
 import type { Board, Project } from './core/projects';
 import { SerialConnection } from './hardware/serial';
+import SerialTerminal from './components/SerialTerminal';
+import { TerminalBuffer, type LogLine } from './hardware/ansiTerminal';
 import { xiaohongBuildGn, xiaohongIntegrationGuide } from './targets/xiaohong';
 import { blocklyToFlowIR } from './core/flow-ir';
 import { compileFlow } from './core/flow-wasm';
@@ -63,7 +65,9 @@ export default function App() {
   const [rightSize, setRightSize] = useState(39);
   const [codeVisible, setCodeVisible] = useState(false);
   const [consoleMode, setConsoleMode] = useState<'code'|'serial'>('code');
-  const [terminal, setTerminal] = useState('PyOH-Flow 串口终端已就绪。\n请连接运行 MicroPython 的兼容设备。\n');
+  // Issue #4：终端日志用环形缓冲 + 行数组（ANSI 分级、可搜索过滤）。
+  const terminalBuffer = useRef<TerminalBuffer>(new TerminalBuffer({ maxLines: 2000 }));
+  const [terminalLines, setTerminalLines] = useState<LogLine[]>([]);
   const [connected, setConnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -110,11 +114,15 @@ export default function App() {
     return () => {window.removeEventListener('pointermove',onMove);window.removeEventListener('pointerup',stop);};
   },[isResizing]);
   useEffect(() => {
+    const buffer = terminalBuffer.current;
+    buffer.load('PyOH-Flow 串口终端已就绪。\n请连接运行 MicroPython 的兼容设备。\n');
+    setTerminalLines(buffer.lines);
+    const unsubscribe = buffer.subscribe(lines => setTerminalLines([...lines]));
     serial.current = new SerialConnection(
-      data => setTerminal(previous => (previous + data).slice(-50000)),
+      data => { buffer.push(data); },
       setConnected
     );
-    return () => { void serial.current?.disconnect(); };
+    return () => { unsubscribe(); void serial.current?.disconnect(); };
   }, []);
   useEffect(() => {
     if (!notice) return;
@@ -323,8 +331,10 @@ export default function App() {
         </div>
         {codeVisible&&<div className="code-drawer">
           <div className="drawer-header"><div className="drawer-tabs"><button className={consoleMode==='code'?'active':''} onClick={()=>setConsoleMode('code')}><Code2 size={16}/> {project.board==='xiaohong-ws63'?'Rust Core → WS63 C':'Python 代码'}</button><button className={consoleMode==='serial'?'active':''} onClick={()=>setConsoleMode('serial')}><Terminal size={16}/> 串口终端</button></div><div className="drawer-tools"><button title="复制代码" onClick={()=>{void navigator.clipboard.writeText(currentCode);notify('代码已复制');}}><Copy size={15}/></button><button title={project.board==='xiaohong-ws63'?'导出 WS63 工程 ZIP':'下载 .py'} onClick={project.board==='xiaohong-ws63'?exportXiaohong:exportPython}><Download size={15}/></button><button onClick={()=>setCodeVisible(false)} title="关闭"><X size={17}/></button></div></div>
-          {consoleMode==='code'?<pre className="code-content">{currentCode}</pre>:<pre className="code-content serial-content">{terminal}</pre>}
-          {consoleMode==='serial'&&<div className="terminal-actions"><button disabled={!connected||project.board==='xiaohong-ws63'} onClick={()=>void serial.current?.stop()}><Square size={13}/> 停止运行</button><button onClick={()=>setTerminal('')}><Trash2 size={13}/> 清空日志</button>{project.board==='xiaohong-ws63'?<span>WS63 串口仅用于接收日志；固件请使用官方工具烧录</span>:<button disabled={!connected||busy} onClick={()=>void runOnDevice()}><Play size={13}/> 发送脚本</button>}</div>}
+          {consoleMode==='code'
+            ? <pre className="code-content">{currentCode}</pre>
+            : <SerialTerminal lines={terminalLines} onClear={() => terminalBuffer.current.clear()} />}
+          {consoleMode==='serial'&&<div className="terminal-actions"><button disabled={!connected||project.board==='xiaohong-ws63'} onClick={()=>void serial.current?.stop()}><Square size={13}/> 停止运行</button>{project.board==='xiaohong-ws63'?<span>WS63 串口仅用于接收日志；固件请使用官方工具烧录</span>:<button disabled={!connected||busy} onClick={()=>void runOnDevice()}><Play size={13}/> 发送脚本</button>}</div>}
         </div>}
       </section>
       {rightVisible&&<div className="resize-handle" role="separator" aria-orientation="vertical" onPointerDown={e=>{e.preventDefault();setIsResizing(true);}}><span/></div>}
