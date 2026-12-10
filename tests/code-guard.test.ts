@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import * as Blockly from 'blockly/core';
 import 'blockly/blocks';
-import { CodeGuardError, checkApiUsage, detectPinConflicts } from '../src/core/codeGuard';
+import { CodeGuardError, checkApiUsage, collectEditorHints, detectPinConflicts } from '../src/core/codeGuard';
 import { collectPinUses } from '../src/blockly/pinUsage';
 import { registerHardwareBlocks } from '../src/blockly/blocks';
 import { generateCode } from '../src/blockly/generator';
@@ -153,5 +153,41 @@ describe('generateCode 集成：静态校验接入生成流程', () => {
     } finally {
       ws.dispose();
     }
+  });
+});
+
+describe('collectEditorHints：拖拽后的实时提示（Issue #13）', () => {
+  it('没有引脚使用时没有任何提示', () => {
+    expect(collectEditorHints('pico', [])).toEqual([]);
+  });
+
+  it('合法引脚不产生提示', () => {
+    expect(collectEditorHints('pico', [use(15, 'pwm')])).toEqual([]);
+  });
+
+  it('非法引脚产生 error 级提示', () => {
+    const hints = collectEditorHints('esp32', [use(9, 'gpio')]);
+    expect(hints).toHaveLength(1);
+    expect(hints[0].level).toBe('error');
+    expect(hints[0].message).toContain('保留');
+  });
+
+  it('同一引脚互斥角色产生 error 级冲突提示', () => {
+    const hints = collectEditorHints('pico', [use(26, 'adc'), use(26, 'pwm')]);
+    expect(hints.some((h) => h.level === 'error' && h.message.includes('互斥'))).toBe(true);
+  });
+
+  it('未核实板型（WS63）只产生 warning 级提示', () => {
+    const hints = collectEditorHints('xiaohong-ws63', [use(3, 'gpio')]);
+    expect(hints).toHaveLength(1);
+    expect(hints[0].level).toBe('warning');
+    expect(hints[0].message).toContain('尚未实测确认');
+  });
+
+  it('error 提示排在 warning 之前', () => {
+    // WS63 越界引脚（error）+ 未核实告警（warning）
+    const hints = collectEditorHints('xiaohong-ws63', [use(40, 'gpio')]);
+    expect(hints[0].level).toBe('error');
+    expect(hints[hints.length - 1].level).toBe('warning');
   });
 });
