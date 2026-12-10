@@ -1,3 +1,5 @@
+import { customToolboxCategory as customCategory } from './customBlocks';
+
 export const toolbox = {
   kind: 'categoryToolbox',
   contents: [
@@ -83,3 +85,13 @@ export const xiaohongToolbox = {
     ] }
   ]
 };
+
+/**
+ * Issue #15：把已注册的自定义拓展积木追加成工具箱分类。
+ * 没有自定义积木时原样返回（保持引用不变，便于测试断言）。
+ */
+export function withCustomBlocks<T extends { contents?: unknown[] }>(source: T): T {
+  const category = customCategory();
+  if (!category) return source;
+  return { ...(source as object), contents: [...((source as { contents?: unknown[] }).contents ?? []), category] } as T;
+}
