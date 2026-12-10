@@ -3,6 +3,7 @@ import { pythonGenerator, Order } from 'blockly/python';
 import type { Board } from '../core/projects';
 import { BoardConstraintError, formatWarnings, validatePinUsage } from '../core/boardManifest';
 import { collectPinUses } from './pinUsage';
+import { CodeGuardError, checkApiUsage, detectPinConflicts } from '../core/codeGuard';
 
 let board: Board = 'generic';
 let initialized = false;
@@ -58,8 +59,17 @@ export function generateCode(workspace: Blockly.Workspace, target: Board): strin
   registerPythonGenerators();
   board = target;
   // Issue #5：生成前按板卡 manifest 校验引脚，非法引脚直接阻断并给出积木定位。
-  const { errors, warnings } = validatePinUsage(target, collectPinUses(workspace));
+  const uses = collectPinUses(workspace);
+  const { errors, warnings } = validatePinUsage(target, uses);
   if (errors.length) throw new BoardConstraintError(target, errors);
+  // Issue #14：资源冲突（同一引脚互斥角色）在生成前拦截。
+  const conflicts = detectPinConflicts(uses);
+  if (conflicts.length) {
+    throw new CodeGuardError(
+      `引脚资源冲突（${conflicts.length} 处）：`,
+      conflicts.map((c) => `${c.message}（积木 ${c.blocks.map((b) => `${b.blockType}#${b.blockId}`).join('、')}）`),
+    );
+  }
   const code = pythonGenerator.workspaceToCode(workspace);
   const machineImports = ['Pin', 'ADC', 'PWM', 'SoftI2C', 'UART']
     .filter(api => new RegExp(`\\b${api}\\s*\\(`).test(code));
@@ -68,5 +78,16 @@ export function generateCode(workspace: Blockly.Workspace, target: Board): strin
     /\btime\./.test(code) ? 'import time' : '',
   ].filter(Boolean).join('\n');
   const warningBlock = formatWarnings(warnings);
-  return `# PyOH-Flow · MicroPython\n# Board profile: ${target}\n# 请确认设备固件与引脚映射后再运行\n${warningBlock ? warningBlock + '\n' : ''}\n${imports ? imports + '\n\n' : ''}${code.trim() || '# 从左侧拖入「当程序启动」开始编程'}\n`;
+  const source = `# PyOH-Flow · MicroPython\n# Board profile: ${target}\n# 请确认设备固件与引脚映射后再运行\n${warningBlock ? warningBlock + '\n' : ''}\n${imports ? imports + '\n\n' : ''}${code.trim() || '# 从左侧拖入「当程序启动」开始编程'}\n`;
+
+  // Issue #14：对「最终源码」（含 import 头）做 API 一致性校验——用到的 API 必须已导入，
+  // 导入的 API 必须被用到，且不接受 machine.xxx() 的属性写法。
+  const apiIssues = checkApiUsage(source);
+  if (apiIssues.length) {
+    throw new CodeGuardError(
+      `生成代码静态校验未通过（${apiIssues.length} 处）：`,
+      apiIssues.map((i) => i.message),
+    );
+  }
+  return source;
 }
