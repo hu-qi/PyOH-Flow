@@ -1,6 +1,8 @@
 import * as Blockly from 'blockly/core';
 import { pythonGenerator, Order } from 'blockly/python';
 import type { Board } from '../core/projects';
+import { BoardConstraintError, formatWarnings, validatePinUsage } from '../core/boardManifest';
+import { collectPinUses } from './pinUsage';
 
 let board: Board = 'generic';
 let initialized = false;
@@ -55,6 +57,9 @@ export function registerPythonGenerators(): void {
 export function generateCode(workspace: Blockly.Workspace, target: Board): string {
   registerPythonGenerators();
   board = target;
+  // Issue #5：生成前按板卡 manifest 校验引脚，非法引脚直接阻断并给出积木定位。
+  const { errors, warnings } = validatePinUsage(target, collectPinUses(workspace));
+  if (errors.length) throw new BoardConstraintError(target, errors);
   const code = pythonGenerator.workspaceToCode(workspace);
   const machineImports = ['Pin', 'ADC', 'PWM', 'SoftI2C', 'UART']
     .filter(api => new RegExp(`\\b${api}\\s*\\(`).test(code));
@@ -62,5 +67,6 @@ export function generateCode(workspace: Blockly.Workspace, target: Board): strin
     machineImports.length ? `from machine import ${machineImports.join(', ')}` : '',
     /\btime\./.test(code) ? 'import time' : '',
   ].filter(Boolean).join('\n');
-  return `# PyOH-Flow · MicroPython\n# Board profile: ${target}\n# 请确认设备固件与引脚映射后再运行\n\n${imports ? imports + '\n\n' : ''}${code.trim() || '# 从左侧拖入「当程序启动」开始编程'}\n`;
+  const warningBlock = formatWarnings(warnings);
+  return `# PyOH-Flow · MicroPython\n# Board profile: ${target}\n# 请确认设备固件与引脚映射后再运行\n${warningBlock ? warningBlock + '\n' : ''}\n${imports ? imports + '\n\n' : ''}${code.trim() || '# 从左侧拖入「当程序启动」开始编程'}\n`;
 }
