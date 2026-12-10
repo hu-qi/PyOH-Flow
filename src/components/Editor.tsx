@@ -4,7 +4,8 @@ import 'blockly/blocks';
 import * as zhHans from 'blockly/msg/zh-hans';
 import { toolbox, xiaohongToolbox } from '../blockly/toolbox';
 import { registerHardwareBlocks } from '../blockly/blocks';
-import { generateCode } from '../blockly/generator';
+import { generateCodeWithMap } from '../blockly/generator';
+import type { CodeMap } from '../blockly/codeMap';
 import { collectPinUses } from '../blockly/pinUsage';
 import { collectEditorHints, type EditorHint } from '../core/codeGuard';
 import { filterToolboxForBoard } from '../core/firmwareProfile';
@@ -13,6 +14,8 @@ import type { Project } from '../core/projects';
 export type EditorHandle = {
   workspace: Blockly.WorkspaceSvg;
   getCode: () => string;
+  /** Issue #16：源码 + 积木→行区间映射。 */
+  getCodeMap: () => { code: string; map: CodeMap | null };
   getWorkspace: () => Record<string, unknown>;
   zoom: (delta: number) => void;
   center: () => void;
@@ -22,7 +25,7 @@ export type EditorHandle = {
 
 type Props = {
   project: Project;
-  onChange: (workspace: Record<string, unknown>, code: string) => void;
+  onChange: (workspace: Record<string, unknown>, code: string, map: CodeMap | null) => void;
   onReady: (handle: EditorHandle | null) => void;
   onBlockSelected: (block: Blockly.Block | null) => void;
 };
@@ -66,9 +69,21 @@ export default function Editor({ project, onChange, onReady, onBlockSelected }: 
     registerHardwareBlocks();
     try { Blockly.serialization.workspaces.load(latest.current.project.workspace, ws); }
     catch (e) { console.warn('载入项目失败', e); }
+    const boardOf = () => latest.current.project.board;
     const handle: EditorHandle = {
       workspace: ws,
-      getCode: () => latest.current.project.board === 'xiaohong-ws63' ? '// WS63 由 Rust Flow Core (WASM) 生成' : generateCode(ws, latest.current.project.board),
+      getCode: () => (boardOf() === 'xiaohong-ws63'
+        ? '// WS63 由 Rust Flow Core (WASM) 生成'
+        : generateCodeWithMap(ws, boardOf()).code),
+      getCodeMap: () => {
+        if (boardOf() === 'xiaohong-ws63') return { code: '// WS63 由 Rust Flow Core (WASM) 生成', map: null };
+        try {
+          const { code, map } = generateCodeWithMap(ws, boardOf());
+          return { code, map };
+        } catch {
+          return { code: handle.getCode(), map: null };
+        }
+      },
       getWorkspace: () => Blockly.serialization.workspaces.save(ws) as Record<string, unknown>,
       zoom: (delta) => ws.zoomCenter(delta),
       center: () => ws.scrollCenter(),
@@ -88,8 +103,13 @@ export default function Editor({ project, onChange, onReady, onBlockSelected }: 
         Blockly.Events.BLOCK_MOVE, Blockly.Events.VAR_CREATE, Blockly.Events.VAR_DELETE,
         Blockly.Events.VAR_RENAME]).has(event.type)) {
         let code: string;
-        try { code = handle.getCode(); } catch(e) { code = `// 代码生成失败\n// ${e instanceof Error ? e.message : String(e)}`; }
-        latest.current.onChange(handle.getWorkspace(), code);
+        let map: CodeMap | null = null;
+        try {
+          const result = handle.getCodeMap();
+          code = result.code;
+          map = result.map;
+        } catch(e) { code = `// 代码生成失败\n// ${e instanceof Error ? e.message : String(e)}`; }
+        latest.current.onChange(handle.getWorkspace(), code, map);
         // Issue #13：拖拽/改动后立即刷新引脚占用提示。
         try {
           setHints(collectEditorHints(latest.current.project.board, collectPinUses(ws)));

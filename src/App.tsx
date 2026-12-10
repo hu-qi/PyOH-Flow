@@ -19,6 +19,8 @@ import {
 import type { Board, Project } from './core/projects';
 import { SerialConnection } from './hardware/serial';
 import SerialTerminal from './components/SerialTerminal';
+import CodeView from './components/CodeView';
+import type { CodeMap } from './blockly/codeMap';
 import { TerminalBuffer, type LogLine } from './hardware/ansiTerminal';
 import { xiaohongBuildGn, xiaohongIntegrationGuide } from './targets/xiaohong';
 import { blocklyToFlowIR } from './core/flow-ir';
@@ -59,6 +61,8 @@ export default function App() {
   const [editor, setEditor] = useState<EditorHandle | null>(null);
   const [currentCode, setCurrentCode] = useState('');
   const [selectedBlock, setSelectedBlock] = useState<Blockly.Block | null>(null);
+  // Issue #16：积木 → 代码行映射（双向定位）。
+  const [codeMap, setCodeMap] = useState<CodeMap | null>(null);
   const [projectMenu, setProjectMenu] = useState(false);
   const [boardMenu, setBoardMenu] = useState(false);
   const [rightVisible, setRightVisible] = useState(true);
@@ -134,7 +138,8 @@ export default function App() {
     const id = projectRef.current.id;
     setProjects(prev => prev.map(p => p.id === id ? {...p,...patch,updatedAt:new Date().toISOString()} : p));
   },[]);
-  const onWorkspaceChange = useCallback((workspace: Record<string,unknown>, code: string) => {
+  const onWorkspaceChange = useCallback((workspace: Record<string,unknown>, code: string, map: CodeMap | null = null) => {
+    setCodeMap(map);
     const revision=++flowRevision.current;
     const board=projectRef.current.board;
     if (board==='xiaohong-ws63') {
@@ -332,7 +337,18 @@ export default function App() {
         {codeVisible&&<div className="code-drawer">
           <div className="drawer-header"><div className="drawer-tabs"><button className={consoleMode==='code'?'active':''} onClick={()=>setConsoleMode('code')}><Code2 size={16}/> {project.board==='xiaohong-ws63'?'Rust Core → WS63 C':'Python 代码'}</button><button className={consoleMode==='serial'?'active':''} onClick={()=>setConsoleMode('serial')}><Terminal size={16}/> 串口终端</button></div><div className="drawer-tools"><button title="复制代码" onClick={()=>{void navigator.clipboard.writeText(currentCode);notify('代码已复制');}}><Copy size={15}/></button><button title={project.board==='xiaohong-ws63'?'导出 WS63 工程 ZIP':'下载 .py'} onClick={project.board==='xiaohong-ws63'?exportXiaohong:exportPython}><Download size={15}/></button><button onClick={()=>setCodeVisible(false)} title="关闭"><X size={17}/></button></div></div>
           {consoleMode==='code'
-            ? <pre className="code-content">{currentCode}</pre>
+            ? <CodeView
+                code={currentCode}
+                map={codeMap}
+                highlight={selectedBlock && codeMap ? codeMap.byBlock[selectedBlock.id] ?? null : null}
+                onPickBlock={(blockId) => {
+                  const block = editor?.workspace.getBlockById(blockId);
+                  if (!block) return;
+                  block.select();
+                  editor?.workspace.centerOnBlock(block.id);
+                  setSelectedBlock(block);
+                }}
+              />
             : <SerialTerminal lines={terminalLines} onClear={() => terminalBuffer.current.clear()} />}
           {consoleMode==='serial'&&<div className="terminal-actions"><button disabled={!connected||project.board==='xiaohong-ws63'} onClick={()=>void serial.current?.stop()}><Square size={13}/> 停止运行</button>{project.board==='xiaohong-ws63'?<span>WS63 串口仅用于接收日志；固件请使用官方工具烧录</span>:<button disabled={!connected||busy} onClick={()=>void runOnDevice()}><Play size={13}/> 发送脚本</button>}</div>}
         </div>}
