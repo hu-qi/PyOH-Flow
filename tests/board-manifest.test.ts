@@ -194,12 +194,23 @@ describe('collectPinUses + generateCode 集成', () => {
     }
   });
 
-  it('WS63 生成结果顶部带未核实引脚提示注释', () => {
+  it('未核实引脚映射的板型（generic）生成结果顶部带提示注释', () => {
+    // Issue #11 之后 WS63 不再产出 MicroPython 硬件代码（固件 profile 直接拦截），
+    // 因此「未核实引脚」告警改由 generic 板型验证。
     const ws = workspaceWith('py_led_write', { PIN: '3', STATE: '1' });
     try {
-      const code = generateCode(ws, 'xiaohong-ws63');
+      const code = generateCode(ws, 'generic');
       expect(code).toContain('# ⚠ 引脚提示（未阻断生成）');
       expect(code).toContain('尚未实测确认');
+    } finally {
+      ws.dispose();
+    }
+  });
+
+  it('WS63 下 MicroPython 硬件积木由固件 profile 拦截（Issue #11）', () => {
+    const ws = workspaceWith('py_led_write', { PIN: '3', STATE: '1' });
+    try {
+      expect(() => generateCode(ws, 'xiaohong-ws63')).toThrow(/C SDK/);
     } finally {
       ws.dispose();
     }

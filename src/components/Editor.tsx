@@ -7,6 +7,7 @@ import { registerHardwareBlocks } from '../blockly/blocks';
 import { generateCode } from '../blockly/generator';
 import { collectPinUses } from '../blockly/pinUsage';
 import { collectEditorHints, type EditorHint } from '../core/codeGuard';
+import { filterToolboxForBoard } from '../core/firmwareProfile';
 import type { Project } from '../core/projects';
 
 export type EditorHandle = {
@@ -37,7 +38,10 @@ export default function Editor({ project, onChange, onReady, onBlockSelected }: 
     Blockly.setLocale(zhHans as unknown as Record<string, string>);
     registerHardwareBlocks();
     const ws = Blockly.inject(host.current!, {
-      toolbox: (latest.current.project.board === 'xiaohong-ws63' ? xiaohongToolbox : toolbox) as Blockly.utils.toolbox.ToolboxDefinition,
+      toolbox: filterToolboxForBoard(
+        latest.current.project.board === 'xiaohong-ws63' ? xiaohongToolbox : toolbox,
+        latest.current.project.board,
+      ) as Blockly.utils.toolbox.ToolboxDefinition,
       renderer: 'zelos',
       theme: Blockly.Theme.defineTheme('pyoh', {
         name: 'pyoh', base: Blockly.Themes.Classic,
@@ -107,7 +111,10 @@ export default function Editor({ project, onChange, onReady, onBlockSelected }: 
     try { Blockly.serialization.workspaces.load(project.workspace, ws); }
     catch (e) { console.warn('项目工作区格式错误', e); }
     finally { Blockly.Events.enable(); }
-    ws.updateToolbox((project.board === 'xiaohong-ws63' ? xiaohongToolbox : toolbox) as Blockly.utils.toolbox.ToolboxDefinition);
+    ws.updateToolbox(filterToolboxForBoard(
+      project.board === 'xiaohong-ws63' ? xiaohongToolbox : toolbox,
+      project.board,
+    ) as Blockly.utils.toolbox.ToolboxDefinition);
     latest.current.onBlockSelected(null);
   }, [project.id,project.board]);
 

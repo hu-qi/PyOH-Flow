@@ -2,7 +2,8 @@ import * as Blockly from 'blockly/core';
 import { pythonGenerator, Order } from 'blockly/python';
 import type { Board } from '../core/projects';
 import { BoardConstraintError, formatWarnings, validatePinUsage } from '../core/boardManifest';
-import { collectPinUses } from './pinUsage';
+import { collectBlockTypes, collectPinUses } from './pinUsage';
+import { getFirmwareProfile, isBlockAvailable } from '../core/firmwareProfile';
 import { CodeGuardError, checkApiUsage, detectPinConflicts } from '../core/codeGuard';
 
 let board: Board = 'generic';
@@ -59,6 +60,15 @@ export function generateCode(workspace: Blockly.Workspace, target: Board): strin
   registerPythonGenerators();
   board = target;
   // Issue #5：生成前按板卡 manifest 校验引脚，非法引脚直接阻断并给出积木定位。
+  // Issue #11：固件 profile 适配——该固件下不可用的积木在建代码前拦截。
+  const profile = getFirmwareProfile(target);
+  const disabledUsed = collectBlockTypes(workspace).filter((type) => !isBlockAvailable(target, type));
+  if (disabledUsed.length) {
+    throw new CodeGuardError(
+      `${profile.board} 固件（${profile.version}）不支持以下积木：`,
+      disabledUsed.map((type) => `${type}：${profile.knownLimits[0] ?? '该固件未提供对应运行时'}`),
+    );
+  }
   const uses = collectPinUses(workspace);
   const { errors, warnings } = validatePinUsage(target, uses);
   if (errors.length) throw new BoardConstraintError(target, errors);
