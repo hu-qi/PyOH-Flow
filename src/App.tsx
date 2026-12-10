@@ -21,6 +21,16 @@ import { SerialConnection } from './hardware/serial';
 import SerialTerminal from './components/SerialTerminal';
 import CodeView from './components/CodeView';
 import { ensureCustomBlocksLoaded } from './blockly/customBlockStore';
+import { registeredCustomBlocks } from './blockly/customBlocks';
+import { collectPinUses } from './blockly/pinUsage';
+import { insertSuggestedBlock } from './blockly/insertBlock';
+import {
+  sanitizeAiSuggestions,
+  suggestNextBlocks,
+  suggestibleBlockTypes,
+  type Suggestion,
+  type WorkspaceContext,
+} from './core/blockSuggestions';
 import type { CodeMap } from './blockly/codeMap';
 import { TerminalBuffer, type LogLine } from './hardware/ansiTerminal';
 import { xiaohongBuildGn, xiaohongIntegrationGuide } from './targets/xiaohong';
@@ -67,6 +77,9 @@ export default function App() {
   const [selectedBlock, setSelectedBlock] = useState<Blockly.Block | null>(null);
   // Issue #16：积木 → 代码行映射（双向定位）。
   const [codeMap, setCodeMap] = useState<CodeMap | null>(null);
+  // Issue #17：AI/本地规则积木建议（全部经 profile + manifest 消毒）。
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [suggestionNote, setSuggestionNote] = useState('');
   const [projectMenu, setProjectMenu] = useState(false);
   const [boardMenu, setBoardMenu] = useState(false);
   const [rightVisible, setRightVisible] = useState(true);
@@ -160,6 +173,73 @@ export default function App() {
     setMessages(prev => [...prev,{id:uid(),role,content,time:timestamp()}]);
   };
   const notify = (message:string) => setNotice(message);
+  const buildWorkspaceContext = useCallback((): WorkspaceContext | null => {
+    const ws = editor?.workspace;
+    if (!ws) return null;
+    const blocks = ws.getAllBlocks(false);
+    return {
+      board: project.board,
+      blockTypes: [...new Set(blocks.map((b) => b.type))],
+      pinUses: collectPinUses(ws),
+      hasStartBlock: blocks.some((b) => b.type === 'py_start'),
+      statementCount: blocks.filter((b) => !!b.previousConnection).length,
+    };
+  }, [editor, project.board]);
+
+  /** 先出本地规则建议；若能连上 AI 代理，再叠加一层经消毒的 AI 建议。 */
+  const requestSuggestions = useCallback(async (useAi: boolean) => {
+    const context = buildWorkspaceContext();
+    if (!context) { notify('请先等待编辑器就绪'); return; }
+    const local = suggestNextBlocks(context);
+    setSuggestions(local);
+    setSuggestionNote(local.length ? `本地规则给出 ${local.length} 条建议` : '当前没有明显缺失');
+    if (!useAi) return;
+    setBusy(true);
+    try {
+      const known = suggestibleBlockTypes(context.board, registeredCustomBlocks().map((d) => d.type));
+      const prompt = [
+        '你是硬件积木编程助手。只返回 JSON：{"suggestions":[{"type":"<积木类型>","reason":"<一句话原因>","fields":{"PIN":"3"}}]}',
+        `板型：${context.board}`,
+        `可用积木类型：${known.join(', ')}`,
+        `当前已用积木：${context.blockTypes.join(', ') || '无'}`,
+        '只推荐可用积木类型，不要编造型号或引脚。最多 3 条。',
+      ].join('\n');
+      const response = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: prompt, context: { board: context.board, project: project.name, code: currentCode.slice(0, 4000) } }),
+      });
+      if (!response.ok) { setSuggestionNote('AI 代理未配置，已使用本地规则建议'); return; }
+      const payload = await response.json() as { reply?: string };
+      const text = String(payload.reply ?? '').trim();
+      const jsonText = text.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+      let parsed: unknown = null;
+      try { parsed = JSON.parse(jsonText); } catch { setSuggestionNote('AI 返回不是 JSON，已忽略'); return; }
+      const { accepted, rejected } = sanitizeAiSuggestions(parsed, context, { knownTypes: known });
+      const merged = [...local];
+      for (const item of accepted) {
+        if (!merged.some((s) => s.blockType === item.blockType)) merged.push(item);
+      }
+      setSuggestions(merged);
+      setSuggestionNote(`AI 建议 ${accepted.length} 条${rejected.length ? `，拒绝 ${rejected.length} 条` : ''}`);
+    } catch {
+      setSuggestionNote('AI 代理不可达，已使用本地规则建议');
+    } finally {
+      setBusy(false);
+    }
+  }, [buildWorkspaceContext, currentCode, notify, project.board, project.name]);
+
+  const applySuggestion = useCallback((suggestion: Suggestion) => {
+    const ws = editor?.workspace;
+    if (!ws) return;
+    const block = insertSuggestedBlock(ws, suggestion.blockType, {
+      fields: suggestion.fields,
+      afterBlockId: selectedBlock?.id,
+    });
+    if (block) notify(`已插入 ${suggestion.blockType}`);
+    setSuggestions((previous) => previous.filter((item) => item.blockType !== suggestion.blockType));
+  }, [editor, notify, selectedBlock]);
+
   const createProject = () => {
     const p = newProject('新建项目');
     setProjects(prev => [...prev,p]);
@@ -328,6 +408,7 @@ export default function App() {
           <button title="撤销" onClick={()=>editor?.undo()}><Undo2 size={18}/></button>
           <button title="重做" onClick={()=>editor?.redo()}><Redo2 size={18}/></button>
           <span className="action-sep"/>
+          <button title="AI 积木建议（经安全校验）" onClick={()=>void requestSuggestions(true)}><Sparkles size={17}/></button>
           <button title="缩小" onClick={()=>editor?.zoom(-1)}><Minus size={18}/></button>
           <button title="居中工作区" onClick={()=>editor?.center()}><Maximize2 size={17}/></button>
           <button title="放大" onClick={()=>editor?.zoom(1)}><Plus size={18}/></button>
@@ -368,6 +449,14 @@ export default function App() {
           </div>)}
           {pending&&<div className="typing"><LoaderCircle size={15} className="spin"/> 模型正在思考…</div>}
         </div>
+        {(suggestions.length>0||suggestionNote)&&<div className="suggestion-panel" aria-label="积木建议">
+          <div className="suggestion-head"><Sparkles size={13}/> 积木建议 {suggestionNote&&<span>{suggestionNote}</span>}</div>
+          {suggestions.map((item)=><div className="suggestion-item" key={`${item.source}-${item.blockType}`}>
+            <div><strong>{item.blockType}</strong><small>{item.reason}</small></div>
+            <button onClick={()=>applySuggestion(item)}><Plus size={12}/> 插入</button>
+          </div>)}
+          {suggestions.length===0&&<div className="suggestion-empty">暂无建议</div>}
+        </div>}
         <div className="chat-bottom">
           {commandOpen&&<div className="command-palette"><div className="command-head">指令</div>{commands.map(command=><button key={command.command} onClick={()=>void submitMessage(command.command)}><span className="command-name">{command.command}</span><span><strong>{command.description}</strong><small>{command.detail}</small></span></button>)}</div>}
           <div className="chat-input-box">
