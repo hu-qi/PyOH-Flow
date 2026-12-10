@@ -35,8 +35,10 @@ jobs:
           retention-days: 14
       - name: Exercise real Rust archive through host C ABI and RTOS mock
         run: bash scripts/test-ws63-host.sh
-      - name: Validate UART evidence parser
-        run: python3 -m unittest discover -s tests -p test_ws63_log.py
+      - name: Validate UART evidence parser + ABI gate
+        # Issue #19：原先只发现 test_ws63_log.py，新增的 verify-ws63-abi.py 用例
+        # 永远不会在 CI 执行；改为发现 tests/test_*.py 全量。
+        run: python3 -m unittest discover -s tests -p "test_*.py"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
