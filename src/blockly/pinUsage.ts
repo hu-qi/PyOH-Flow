@@ -62,3 +62,19 @@ export function collectPinUses(workspace: Blockly.Workspace): PinUse[] {
   for (const block of workspace.getTopBlocks(true)) visit(block);
   return uses;
 }
+
+/** 收集工作区内所有积木类型（用于固件 profile 的可用性校验，Issue #11）。 */
+export function collectBlockTypes(workspace: Blockly.Workspace): string[] {
+  const types = new Set<string>();
+  const visit = (block: Blockly.Block): void => {
+    types.add(block.type);
+    for (const input of block.inputList) {
+      const target = input.connection?.targetBlock();
+      if (target) visit(target);
+    }
+    const next = block.getNextBlock();
+    if (next) visit(next);
+  };
+  for (const block of workspace.getTopBlocks(true)) visit(block);
+  return [...types];
+}
