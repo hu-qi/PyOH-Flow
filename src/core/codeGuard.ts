@@ -8,8 +8,10 @@
  *
  * 所有问题都带积木定位（blockType#blockId + 字段），可直接指回画布上的积木。
  */
+import type { Board } from './projects';
 import type { PinFunction } from './boardManifest';
 import type { PinUse } from './boardManifest';
+import { validatePinUsage } from './boardManifest';
 
 /** 引脚角色互斥组：同一引脚上，不同组之间不能共存。 */
 const ROLE_GROUP: Record<PinFunction, 'digital_out' | 'analog_in' | 'bus' | 'pulse'> = {
@@ -131,4 +133,24 @@ export function checkApiUsage(code: string): ApiIssue[] {
     });
   }
   return issues;
+}
+
+/** 编辑器实时提示：把 manifest 校验与资源冲突合并成可直接渲染的提示列表。 */
+export interface EditorHint {
+  level: 'error' | 'warning';
+  message: string;
+}
+
+/**
+ * Issue #13：拖拽/编辑后即可用的实时提示。
+ * 与生成期的差别：这里只做提示、不抛错，保证编辑过程不中断。
+ */
+export function collectEditorHints(board: Board, uses: readonly PinUse[]): EditorHint[] {
+  const { errors, warnings } = validatePinUsage(board, uses);
+  const hints: EditorHint[] = [
+    ...errors.map((e) => ({ level: 'error' as const, message: e.message })),
+    ...detectPinConflicts(uses).map((c) => ({ level: 'error' as const, message: c.message })),
+    ...warnings.map((w) => ({ level: 'warning' as const, message: w.message })),
+  ];
+  return hints;
 }
